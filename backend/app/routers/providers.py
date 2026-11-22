@@ -2,9 +2,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ..db import User
-from ..hermes import auth_flows
+from ..hermes import antigravity, auth_flows
 from ..hermes.pool import pool
-from ..hermes.profiles import connected_providers
+from ..hermes.profiles import connected_providers, home_dir, profile_dir
+from ..hermes.runtime import hermes_env
 from ..security import current_user
 
 router = APIRouter(prefix="/api", tags=["providers"])
@@ -82,10 +83,16 @@ def list_models(user: User = Depends(current_user)) -> dict:
         state = pool.models(user.profile_name)
     except Exception as exc:  # agent failed to start: surface, do not 500 the page
         raise HTTPException(503, f"agent_unavailable: {exc}")
+    agy_ids: list[str] | None = None
+    if antigravity.PROVIDER_ID in connected:
+        name = user.profile_name
+        agy_ids = antigravity.list_models(hermes_env(profile_dir(name), home_dir=home_dir(name)))
     models = []
     for m in state.get("availableModels") or []:
         mid = m.get("modelId", "")
         provider = mid.split(":", 1)[0] if ":" in mid else ""
+        if provider == antigravity.PROVIDER_ID and not antigravity.model_usable(mid.split(":", 1)[1], agy_ids):
+            continue  # stale catalogue entry agy would reject ("not recognized as a known model")
         models.append({"id": mid, "name": m.get("name") or mid, "description": m.get("description", ""),
                        "provider": provider, "connected": provider in connected})
     models.sort(key=lambda m: not m["connected"])

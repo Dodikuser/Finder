@@ -232,6 +232,7 @@ def _watch(sess: LoginSession) -> None:
     # Code flows can exit 0 without a credential (wrong code): trust the credential store instead.
     ok = sess.provider in connected_providers(sess.profile) if sess.flow == "code" else code == 0
     if ok:
+        antigravity.forget_models(hermes_env(profile_dir(sess.profile), home_dir=home_dir(sess.profile)))
         ensure_default_provider(sess.profile)
         sess.status = "approved"
         pool.restart(sess.profile)
@@ -279,6 +280,7 @@ def add_api_key(profile: str, provider: str, api_key: str) -> None:
 def disconnect(profile: str, provider: str) -> None:
     if provider == antigravity.PROVIDER_ID:
         antigravity.sign_out(home_dir(profile))  # the session is a file in this user's own home
+        antigravity.forget_models(hermes_env(profile_dir(profile), home_dir=home_dir(profile)))
     else:
         r = run_hermes(profile, "auth", "logout", provider, timeout=90)
         if r.returncode != 0 and provider in connected_providers(profile):

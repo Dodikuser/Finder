@@ -126,7 +126,11 @@ class AcpProcess:
                 return
             if "error" in msg:
                 err = msg["error"] or {}
-                fut.set_exception(AcpError(err.get("message", "ACP error"), err.get("code"), err.get("data")))
+                text, data = err.get("message") or "ACP error", err.get("data")
+                if data:  # "Internal error" alone tells nobody anything; the details are in data
+                    detail = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
+                    text = f"{text}: {detail[:500]}"
+                fut.set_exception(AcpError(text, err.get("code"), data))
             else:
                 fut.set_result(msg.get("result"))
             return
@@ -154,6 +158,17 @@ class AcpProcess:
             return
         self._send({"jsonrpc": "2.0", "id": msg_id,
                     "error": {"code": -32601, "message": f"{method} is not available in Finder"}})
+
+    def log_tail(self, lines: int = 25) -> str:
+        """Last lines Hermes wrote to stderr (its own tracebacks and provider errors)."""
+        try:
+            with open(self.log_path, "rb") as fh:
+                fh.seek(0, 2)
+                fh.seek(max(0, fh.tell() - 16384))
+                text = fh.read().decode("utf-8", "replace")
+        except OSError:
+            return ""
+        return "\n".join(text.splitlines()[-lines:])
 
     def _fail_pending(self, exc: Exception) -> None:
         with self._state_lock:

@@ -10,6 +10,7 @@ which every profile would share — there the provider stays hidden unless expli
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from ..config import get_settings
@@ -78,17 +79,67 @@ def login_command() -> list[str]:
     return [agy, "-p", LOGIN_PROMPT, "--print-timeout", "5m"]
 
 
-def default_model(env: dict[str, str]) -> str:
-    """First model the signed-in account can use, without the effort suffix Hermes adds itself."""
+_EFFORT_SUFFIXES = ("-xhigh", "-high", "-medium", "-low")
+# Models the pinned plugin cannot drive whatever agy lists: it adds `--effort` to gemini-3.1-pro,
+# which agy refuses ("--effort is not supported for model gemini-3.1-pro-high").
+_BROKEN_MODELS = ("gemini-3.1-pro",)
+_MODELS_TTL = 600.0
+_models_cache: dict[str, tuple[float, list[str]]] = {}
+
+
+def parse_models(stdout: str) -> list[str]:
+    """Model ids from `agy models` output: first column of every non-progress line."""
+    ids = []
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line or "fetching" in line.lower() or line.endswith(":"):
+            continue
+        token = line.split()[0]
+        if "-" in token and token[0].isalnum() and token.lower() == token:
+            ids.append(token)
+    return ids
+
+
+def list_models(env: dict[str, str]) -> list[str] | None:
+    """Model ids this account can call right now (cached per HOME); None when agy cannot say."""
     agy = agy_path()
     if not agy:
-        return ""
+        return None
+    key = env.get("HOME", "")
+    hit = _models_cache.get(key)
+    if hit and time.monotonic() - hit[0] < _MODELS_TTL:
+        return hit[1]
     try:
         r = subprocess.run([agy, "models"], capture_output=True, text=True, timeout=60, env=env,
                            stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
-        return ""
-    ids = [l.split()[0] for l in r.stdout.splitlines() if l.strip() and "fetching" not in l.lower()]
+        return None
+    ids = parse_models(r.stdout) if r.returncode == 0 else []
+    if not ids:
+        return None
+    _models_cache[key] = (time.monotonic(), ids)
+    return ids
+
+
+def forget_models(env: dict[str, str]) -> None:
+    _models_cache.pop(env.get("HOME", ""), None)
+
+
+def model_usable(model: str, agy_ids: list[str] | None) -> bool:
+    """Whether a Hermes model id for this provider maps onto a model agy accepts.
+
+    Hermes merges the plugin's built-in catalogue (stale ids such as claude-sonnet-4-6) with
+    agy's live list and strips the effort suffix (gemini-4-neon-high -> gemini-4-neon)."""
+    if model in _BROKEN_MODELS:
+        return False
+    if agy_ids is None:  # agy could not be asked: keep everything but the known-broken ids
+        return True
+    return model in agy_ids or any(model + s in agy_ids for s in _EFFORT_SUFFIXES)
+
+
+def default_model(env: dict[str, str]) -> str:
+    """First model the signed-in account can use, without the effort suffix Hermes adds itself."""
+    ids = [m for m in (list_models(env) or []) if m not in _BROKEN_MODELS]
     if not ids:
         return ""
     model = ids[0]

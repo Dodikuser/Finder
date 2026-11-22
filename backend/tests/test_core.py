@@ -138,3 +138,44 @@ def test_gemini_subscription_hidden_where_sessions_are_shared(monkeypatch):
     ids = [p["id"] for p in auth_flows.offered_oauth()]
     assert ("antigravity-oauth" in ids) == (os.name != "nt")
     assert "qwen-oauth" not in ids and "copilot-acp" not in ids and "anthropic" in ids
+
+
+def test_antigravity_models_follow_agy(monkeypatch):
+    from app.hermes import antigravity
+
+    out = "Fetching models...\ngemini-4-neon-high  Gemini 4 Neon (High)\ngemini-4-neon-xhigh  Gemini 4 Neon (XHigh)\n" \
+          "gemini-3.1-pro-high  Gemini 3.1 Pro (High)\nclaude-opus-5-5-low  Claude Opus 5.5 (Low)\n"
+    ids = antigravity.parse_models(out)
+    assert ids == ["gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-3.1-pro-high", "claude-opus-5-5-low"]
+    assert antigravity.model_usable("gemini-4-neon", ids)  # Hermes strips the effort suffix
+    assert antigravity.model_usable("gemini-4-neon-xhigh", ids)
+    assert antigravity.model_usable("claude-opus-5-5-low", ids)
+    assert not antigravity.model_usable("claude-sonnet-4-6", ids)  # stale plugin catalogue entry
+    assert not antigravity.model_usable("gemini-3.1-pro", ids)  # plugin adds an --effort agy refuses
+    assert antigravity.model_usable("gemini-4-argon", None)  # agy unreachable: do not hide everything
+
+
+def test_profile_gets_fallback_chain_and_short_retries(tmp_path, monkeypatch):
+    pdir = tmp_path / "profiles" / "finderu8"
+    pdir.mkdir(parents=True)
+    (pdir / "config.yaml").write_text("model:\n  provider: openai-codex\n", encoding="utf-8")
+    monkeypatch.setattr(profiles, "profile_dir", lambda name: pdir)
+    monkeypatch.setattr(profiles, "connected_providers",
+                        lambda name: {"antigravity-oauth": {}, "openrouter": {}, "huggingface": {}})
+    monkeypatch.setattr(profiles, "_provider_default_model", lambda name, p: {"antigravity-oauth": "gemini-4-neon",
+                        "openrouter": "anthropic/claude-sonnet-4", "huggingface": ""}[p])
+    profiles.ensure_profile("finderu8")
+    profiles.ensure_default_provider("finderu8")
+    cfg = yaml.safe_load((pdir / "config.yaml").read_text(encoding="utf-8"))
+    assert cfg["agent"]["api_max_retries"] == 1
+    assert cfg["model"] == {"default": "gemini-4-neon", "provider": "antigravity-oauth"}
+    # huggingface has no default model: left out rather than written as a broken entry
+    assert cfg["fallback_model"] == [{"provider": "openrouter", "model": "anthropic/claude-sonnet-4"}]
+
+
+def test_failure_summary_prefers_hermes_explanation():
+    from app.routers.chat import _failure_summary
+
+    text = "Billing or credits exhausted: Antigravity model error: RESOURCE_EXHAUSTED (code 429)\n\nmore"
+    assert _failure_summary(text).startswith("Billing or credits exhausted")
+    assert _failure_summary("Here is the answer") == ""

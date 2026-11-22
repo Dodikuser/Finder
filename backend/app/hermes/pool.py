@@ -108,6 +108,10 @@ class AgentPool:
             self.open_session(profile, "", [])
         return slot.models
 
+    def log_tail(self, profile: str) -> str:
+        slot = self._slots.get(profile)
+        return slot.proc.log_tail() if slot else ""
+
     def restart(self, profile: str) -> None:
         """Drop the process (e.g. after credentials changed) so the next use reloads them."""
         with self._lock(profile):

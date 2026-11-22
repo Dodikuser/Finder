@@ -192,6 +192,9 @@ async def post_message(thread_id: int, body: MessageIn, user: User = Depends(cur
                 s.commit()
             yield _sse({"type": "status", "state": "running", "model_id": model_id})
             done = asyncio.ensure_future(asyncio.wrap_future(fut))
+            # When the browser leaves mid-turn nobody awaits `done`; read its outcome anyway so a
+            # failed turn does not end up as "Future exception was never retrieved".
+            done.add_done_callback(lambda f: f.cancelled() or f.exception())
             timeout = get_settings().prompt_timeout_seconds
             started = loop.time()
             while True:
@@ -221,8 +224,11 @@ async def post_message(thread_id: int, body: MessageIn, user: User = Depends(cur
             yield _sse({"type": "done", "stop_reason": stop})
         except (AcpError, RuntimeError, TimeoutError) as exc:
             status = "error"
-            log.warning("turn failed for thread %s: %s", snapshot["thread_id"], exc)
-            yield _sse({"type": "error", "message": str(exc)})
+            log.warning("turn failed for thread %s: %s\n%s", snapshot["thread_id"], exc,
+                        pool.log_tail(profile) or "(no agent log)")
+            # Hermes usually explains the failure in the answer itself (quota, unknown model);
+            # that text is more useful to the user than the bare JSON-RPC error.
+            yield _sse({"type": "error", "message": _failure_summary("".join(answer)) or str(exc)})
         except asyncio.CancelledError:  # client went away: let the agent finish in the background
             status = "cancelled"
             raise
@@ -249,6 +255,13 @@ async def post_message(thread_id: int, body: MessageIn, user: User = Depends(cur
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+def _failure_summary(answer: str) -> str:
+    """First line of Hermes' own error explanation, if the answer is one."""
+    first = answer.strip().splitlines()[0] if answer.strip() else ""
+    return first[:400] if any(k in answer for k in ("RESOURCE_EXHAUSTED", "isn't available", "exhausted",
+                                                      "not processed")) else ""
 
 
 def _translate(update: dict, answer: list[str], steps: dict[str, dict]) -> list[dict]:
