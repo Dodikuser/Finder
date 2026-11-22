@@ -71,6 +71,11 @@ def hermes_env(hermes_home: Path, *, home_dir: Path | None = None) -> dict[str, 
         PYTHONUNBUFFERED="1",
         NO_COLOR="1",
         HERMES_ACCEPT_HOOKS="0",
+        # Antigravity: send the system prompt inline instead of writing it to the workspace
+        # GEMINI.md. Google rejects agy requests whose rules file holds Hermes' persona text with a
+        # false "429 RESOURCE_EXHAUSTED" after ~150 s of retries, although quota is left
+        # (neerazz/hermes-antigravity-oauth#27); the same text inline is accepted.
+        ANTIGRAVITY_WORKSPACE_RULES=os.environ.get("ANTIGRAVITY_WORKSPACE_RULES", "0"),
     )
     if os.name != "nt":
         env["BROWSER"] = "true"  # sign-in tools (agy) must print the URL, not open a browser on the server

@@ -235,3 +235,13 @@ def test_quota_failure_detection():
     assert quota.exhausted("p1", "x") and quota.exhausted_providers("p1") == ["x"]
     quota.clear("p1", "x")
     assert not quota.exhausted("p1", "x")
+
+
+def test_antigravity_rules_are_sent_inline(tmp_path, monkeypatch):
+    # neerazz/hermes-antigravity-oauth#27: a GEMINI.md rules file with Hermes' persona makes Google
+    # answer every request with a false 429 RESOURCE_EXHAUSTED.
+    from app.hermes import runtime
+
+    monkeypatch.setattr(runtime, "resolve_runtime", lambda: runtime.HermesRuntime("python", str(tmp_path)))
+    monkeypatch.delenv("ANTIGRAVITY_WORKSPACE_RULES", raising=False)
+    assert runtime.hermes_env(tmp_path, home_dir=tmp_path / "home")["ANTIGRAVITY_WORKSPACE_RULES"] == "0"
