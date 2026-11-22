@@ -13,9 +13,11 @@ from ..agents_logic import build_prompt, extract_grants, reply_language, strip_g
 from ..artifacts_store import artifact_dir, artifact_out, ingest, remove_thread_files
 from ..config import get_settings
 from ..db import Agent, Artifact, Message, Thread, User, get_db, session_factory, utcnow
+from ..hermes import quota
 from ..hermes.acp import AcpError
+from ..hermes.auth_flows import provider_name
 from ..hermes.pool import pool
-from ..hermes.profiles import connected_providers
+from ..hermes.profiles import connected_providers, default_provider
 from ..hermes.runtime import mcp_server_spec
 from ..security import current_user
 
@@ -175,6 +177,25 @@ async def post_message(thread_id: int, body: MessageIn, user: User = Depends(cur
         def on_update(update: dict) -> None:
             loop.call_soon_threadsafe(queue.put_nowait, update)
 
+        def quota_plan() -> tuple[str, str, str]:
+            """(model to use, notice, refusal) when the chosen provider just ran out of quota."""
+            provider = _provider_of(model_id) or default_provider(profile)
+            if not provider or not quota.exhausted(profile, provider):
+                return model_id, "", ""
+            spent = set(quota.exhausted_providers(profile))
+            connected = connected_providers(profile)
+            try:
+                listed = pool.models(profile).get("availableModels") or []
+            except Exception:  # agent not startable: the refusal below is still the right answer
+                listed = []
+            for m in listed:
+                mid = m.get("modelId", "")
+                p = _provider_of(mid)
+                if p and p in connected and p not in spent:
+                    return mid, quota.SWITCHED[lang].format(old=provider_name(provider), new=provider_name(p)), ""
+            return model_id, "", quota.MESSAGES[lang].format(name=provider_name(provider),
+                                                            minutes=quota.minutes_left(profile, provider))
+
         def start_turn():
             handle = pool.open_session(profile, snapshot["session_id"], mcp)
             if model_id and (handle.fresh or model_id != snapshot["model_id"]):
@@ -183,8 +204,18 @@ async def post_message(thread_id: int, body: MessageIn, user: User = Depends(cur
             text = build_prompt(prompt_agent, lang, body.text, fresh=handle.fresh)
             return handle, pool.prompt(profile, handle.session_id, text, on_update)
 
+        nonlocal model_id
         try:
             yield _sse({"type": "status", "state": "starting"})
+            model_id, notice, refusal = await asyncio.to_thread(quota_plan)
+            if refusal:  # answer at once instead of letting the user wait minutes for a known 429
+                status = "error"
+                answer.append(refusal)
+                yield _sse({"type": "text", "delta": refusal})
+                yield _sse({"type": "error", "message": refusal.split(":")[0]})
+                return
+            if notice:
+                yield _sse({"type": "notice", "message": notice})
             handle, fut = await asyncio.to_thread(start_turn)
             with session_factory()() as s:
                 t = s.get(Thread, snapshot["thread_id"])
@@ -234,6 +265,10 @@ async def post_message(thread_id: int, body: MessageIn, user: User = Depends(cur
             raise
         finally:
             full = "".join(answer)
+            if status == "error" and quota.is_quota_failure(full):
+                spent = _provider_of(model_id) or default_provider(profile)
+                quota.mark(profile, spent)
+                log.info("profile %s: provider %s out of quota, cooling down", profile, spent)
             grants = extract_grants(full) if snapshot["kind"] == "grants" else []
             with session_factory()() as s:
                 ingest(s, user.id, snapshot["thread_id"])
@@ -255,6 +290,10 @@ async def post_message(thread_id: int, body: MessageIn, user: User = Depends(cur
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+def _provider_of(model_id: str) -> str:
+    return model_id.split(":", 1)[0] if ":" in model_id else ""
 
 
 def _failure_summary(answer: str) -> str:

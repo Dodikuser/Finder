@@ -28,7 +28,7 @@ export interface LoginSession {
   verification_url: string; user_code: string; message: string; expires_at: number;
 }
 
-export interface Model { id: string; name: string; description: string; provider: string; connected: boolean }
+export interface Model { id: string; name: string; description: string; provider: string; connected: boolean; exhausted?: boolean }
 export interface ModelsResponse { models: Model[]; current: string; needs_account: boolean }
 
 export interface Step { id: string; title: string; kind: string; status: string; input: string; output: string }

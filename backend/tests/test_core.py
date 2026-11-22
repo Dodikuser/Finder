@@ -179,3 +179,59 @@ def test_failure_summary_prefers_hermes_explanation():
     text = "Billing or credits exhausted: Antigravity model error: RESOURCE_EXHAUSTED (code 429)\n\nmore"
     assert _failure_summary(text).startswith("Billing or credits exhausted")
     assert _failure_summary("Here is the answer") == ""
+
+
+def test_exhausted_provider_answers_at_once(monkeypatch):
+    from app.hermes import quota
+    from app.hermes.pool import pool
+    from app.routers import chat
+
+    monkeypatch.setattr(chat, "connected_providers", lambda name: {"antigravity-oauth": {}})
+    monkeypatch.setattr(chat, "default_provider", lambda name: "antigravity-oauth")
+    monkeypatch.setattr(pool, "models", lambda profile: {"availableModels": [
+        {"modelId": "antigravity-oauth:gemini-4-neon"}]})
+
+    def no_agent(*args, **kwargs):
+        raise AssertionError("the agent must not be called while the provider cools down")
+
+    monkeypatch.setattr(pool, "open_session", no_agent)
+    with TestClient(app) as c:
+        c.post("/api/auth/register", json={"email": "q@example.com", "password": "password123"})
+        profile = profiles.profile_name_for(c.get("/api/auth/me").json()["id"])
+        quota.mark(profile, "antigravity-oauth")
+        own = c.get("/api/agents").json()[0]
+        th = c.post("/api/threads", json={"agent_id": own["id"]}).json()
+        r = c.post(f"/api/threads/{th['id']}/messages",
+                   json={"text": "hi", "model_id": "antigravity-oauth:gemini-4-neon", "language": "uk"})
+        assert r.status_code == 200
+        assert "Квоту провайдера «Google Gemini (Antigravity)» вичерпано" in r.text
+        saved = c.get(f"/api/threads/{th['id']}").json()["messages"]
+        assert saved[-1]["role"] == "assistant" and saved[-1]["status"] == "error"
+
+        # With a second account connected the chat moves there instead of refusing.
+        monkeypatch.setattr(chat, "connected_providers", lambda name: {"antigravity-oauth": {}, "openrouter": {}})
+        monkeypatch.setattr(pool, "models", lambda profile: {"availableModels": [
+            {"modelId": "antigravity-oauth:gemini-4-neon"}, {"modelId": "openrouter:anthropic/claude-sonnet-4"}]})
+        chosen = {}
+
+        def fake_turn(*args, **kwargs):
+            chosen["called"] = True
+            raise RuntimeError("stop here")
+
+        monkeypatch.setattr(pool, "open_session", fake_turn)
+        r = c.post(f"/api/threads/{th['id']}/messages",
+                   json={"text": "hi", "model_id": "antigravity-oauth:gemini-4-neon", "language": "en"})
+        assert "so OpenRouter answers this time" in r.text and chosen["called"]
+        quota.clear(profile)
+    assert not quota.exhausted(profile, "antigravity-oauth")
+
+
+def test_quota_failure_detection():
+    from app.hermes import quota
+
+    assert quota.is_quota_failure("Billing or credits exhausted: Antigravity model error: RESOURCE_EXHAUSTED (code 429)")
+    assert not quota.is_quota_failure("Here is your answer")
+    quota.mark("p1", "x")
+    assert quota.exhausted("p1", "x") and quota.exhausted_providers("p1") == ["x"]
+    quota.clear("p1", "x")
+    assert not quota.exhausted("p1", "x")

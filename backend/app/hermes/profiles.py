@@ -115,6 +115,15 @@ def _sync_skills(pdir: Path) -> None:
         shutil.copytree(SKILLS_SRC, dest)
 
 
+def default_provider(name: str) -> str:
+    try:
+        cfg = yaml.safe_load((profile_dir(name) / "config.yaml").read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return ""
+    model = cfg.get("model")
+    return str(model.get("provider") or "") if isinstance(model, dict) else ""
+
+
 def set_default_model(name: str, provider: str, model: str) -> None:
     path = profile_dir(name) / "config.yaml"
     cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
