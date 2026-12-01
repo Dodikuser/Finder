@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Iterator
 
-from . import antigravity
+from . import antigravity, quota
 from .pool import pool
 from .profiles import (connected_providers, ensure_default_provider, ensure_profile, home_dir, profile_dir,
                        run_hermes)
@@ -51,6 +51,13 @@ _URL = re.compile(r"https?://[^\s\]\)\"'<>]+")
 _CODE = re.compile(r"\b[A-Z0-9]{3,10}(?:-[A-Z0-9]{3,10})+\b")
 LOGIN_TIMEOUT = 900
 _ACTIVE = ("starting", "waiting", "verifying")
+
+
+def provider_name(provider: str) -> str:
+    for p in OAUTH_PROVIDERS + API_KEY_PROVIDERS:
+        if p["id"] == provider:
+            return p["name"]
+    return provider
 
 
 def offered_oauth() -> list[dict]:
@@ -232,6 +239,8 @@ def _watch(sess: LoginSession) -> None:
     # Code flows can exit 0 without a credential (wrong code): trust the credential store instead.
     ok = sess.provider in connected_providers(sess.profile) if sess.flow == "code" else code == 0
     if ok:
+        quota.clear(sess.profile, sess.provider)
+        antigravity.forget_models(hermes_env(profile_dir(sess.profile), home_dir=home_dir(sess.profile)))
         ensure_default_provider(sess.profile)
         sess.status = "approved"
         pool.restart(sess.profile)
@@ -272,6 +281,7 @@ def add_api_key(profile: str, provider: str, api_key: str) -> None:
                    "--label", "finder", timeout=90)
     if r.returncode != 0:
         raise RuntimeError(_last_meaningful((_ANSI.sub("", r.stdout + r.stderr)).splitlines()) or "failed")
+    quota.clear(profile, provider)
     ensure_default_provider(profile)
     pool.restart(profile)
 
@@ -279,6 +289,7 @@ def add_api_key(profile: str, provider: str, api_key: str) -> None:
 def disconnect(profile: str, provider: str) -> None:
     if provider == antigravity.PROVIDER_ID:
         antigravity.sign_out(home_dir(profile))  # the session is a file in this user's own home
+        antigravity.forget_models(hermes_env(profile_dir(profile), home_dir=home_dir(profile)))
     else:
         r = run_hermes(profile, "auth", "logout", provider, timeout=90)
         if r.returncode != 0 and provider in connected_providers(profile):

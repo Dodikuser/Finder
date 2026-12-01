@@ -2,9 +2,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ..db import User
-from ..hermes import auth_flows
+from ..hermes import antigravity, auth_flows, quota
 from ..hermes.pool import pool
-from ..hermes.profiles import connected_providers
+from ..hermes.profiles import connected_providers, home_dir, profile_dir
+from ..hermes.runtime import hermes_env
 from ..security import current_user
 
 router = APIRouter(prefix="/api", tags=["providers"])
@@ -82,14 +83,21 @@ def list_models(user: User = Depends(current_user)) -> dict:
         state = pool.models(user.profile_name)
     except Exception as exc:  # agent failed to start: surface, do not 500 the page
         raise HTTPException(503, f"agent_unavailable: {exc}")
+    agy_ids: list[str] | None = None
+    if antigravity.PROVIDER_ID in connected:
+        name = user.profile_name
+        agy_ids = antigravity.list_models(hermes_env(profile_dir(name), home_dir=home_dir(name)))
+    spent = set(quota.exhausted_providers(user.profile_name))
     models = []
     for m in state.get("availableModels") or []:
         mid = m.get("modelId", "")
         provider = mid.split(":", 1)[0] if ":" in mid else ""
+        if provider == antigravity.PROVIDER_ID and not antigravity.model_usable(mid.split(":", 1)[1], agy_ids):
+            continue  # stale catalogue entry agy would reject ("not recognized as a known model")
         models.append({"id": mid, "name": m.get("name") or mid, "description": m.get("description", ""),
-                       "provider": provider, "connected": provider in connected})
-    models.sort(key=lambda m: not m["connected"])
+                       "provider": provider, "connected": provider in connected, "exhausted": provider in spent})
+    models.sort(key=lambda m: (not m["connected"], m["exhausted"]))
     current = state.get("currentModelId", "")
-    if not any(m["id"] == current and m["connected"] for m in models):
-        current = next((m["id"] for m in models if m["connected"]), "")
+    if not any(m["id"] == current and m["connected"] and not m["exhausted"] for m in models):
+        current = next((m["id"] for m in models if m["connected"]), "")  # sorted: usable ones first
     return {"models": models, "current": current, "needs_account": False}

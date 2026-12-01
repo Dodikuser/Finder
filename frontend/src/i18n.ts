@@ -17,7 +17,7 @@ const uk = {
     emptyTitle: "З чого почнемо?", emptyHint: "Агент шукає в інтернеті, читає джерела і відповідає з посиланнями.",
     needsAccount: "Щоб агент запрацював, підключіть акаунт провайдера моделей.", connect: "Підключити акаунт",
     cancelled: "Зупинено", failed: "Помилка", thinking: "Міркує…", loadingModels: "Завантаження моделей…",
-    noModels: "Немає моделей", deleteChat: "Видалити розмову", grantsSaved: "Збережено на дошці грантів: {{count}}", openBoard: "Відкрити дошку",
+    noModels: "Немає моделей", quotaExhausted: "квоту вичерпано", deleteChat: "Видалити розмову", grantsSaved: "Збережено на дошці грантів: {{count}}", openBoard: "Відкрити дошку",
     blocked: "Дію заблоковано: агент не має доступу до файлів і терміналу",
     suggestions: {
       "medical-ai": ["Свіжі дослідження LLM у радіології за останні 6 місяців", "Які AI-продукти для клінічної документації зараз лідирують?", "Що EU AI Act вимагає від медичних AI-систем?"],
@@ -87,7 +87,7 @@ const en: Dict = {
     emptyTitle: "Where shall we start?", emptyHint: "The agent searches the web, reads sources and answers with links.",
     needsAccount: "Connect a model provider account to start using the agent.", connect: "Connect an account",
     cancelled: "Stopped", failed: "Error", thinking: "Thinking…", loadingModels: "Loading models…",
-    noModels: "No models", deleteChat: "Delete chat", grantsSaved: "Saved to the grants board: {{count}}", openBoard: "Open board",
+    noModels: "No models", quotaExhausted: "quota used up", deleteChat: "Delete chat", grantsSaved: "Saved to the grants board: {{count}}", openBoard: "Open board",
     blocked: "Action blocked: the agent has no access to files or a terminal",
     suggestions: {
       "medical-ai": ["Latest studies on LLMs in radiology from the past 6 months", "Which AI products for clinical documentation lead the market?", "What does the EU AI Act require from medical AI systems?"],
@@ -155,7 +155,7 @@ const de: Dict = {
     emptyTitle: "Womit beginnen wir?", emptyHint: "Der Agent durchsucht das Web, liest Quellen und antwortet mit Links.",
     needsAccount: "Verbinden Sie ein Konto eines Modellanbieters, um den Agenten zu nutzen.", connect: "Konto verbinden",
     cancelled: "Gestoppt", failed: "Fehler", thinking: "Denkt nach…", loadingModels: "Modelle werden geladen…",
-    noModels: "Keine Modelle", deleteChat: "Chat löschen", grantsSaved: "Auf dem Förderboard gespeichert: {{count}}", openBoard: "Board öffnen",
+    noModels: "Keine Modelle", quotaExhausted: "Kontingent aufgebraucht", deleteChat: "Chat löschen", grantsSaved: "Auf dem Förderboard gespeichert: {{count}}", openBoard: "Board öffnen",
     blocked: "Aktion blockiert: Der Agent hat keinen Zugriff auf Dateien oder ein Terminal",
     suggestions: {
       "medical-ai": ["Neueste Studien zu LLMs in der Radiologie der letzten 6 Monate", "Welche KI-Produkte für klinische Dokumentation führen den Markt?", "Was verlangt der EU AI Act von medizinischen KI-Systemen?"],

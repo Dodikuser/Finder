@@ -15,7 +15,7 @@ from .runtime import CREATE_NO_WINDOW, hermes_command, hermes_env
 
 log = logging.getLogger("finder.profiles")
 
-CONFIG_VERSION = 8
+CONFIG_VERSION = 9
 SKILLS_SRC = PROJECT_ROOT / "skills"
 
 # Only internet-facing toolsets. The disk, shell, code execution, sub-agents, scheduled jobs and
@@ -95,6 +95,9 @@ def _write_config(pdir: Path) -> None:
     cfg.setdefault("platform_toolsets", {})["acp"] = ACP_TOOLSETS
     agent = cfg.setdefault("agent", {})
     agent["disabled_toolsets"] = DISABLED_TOOLSETS
+    # One retry, not three: an exhausted quota (429) otherwise keeps a chat spinning for ~5 minutes
+    # before the user sees why. Other connected providers take over via fallback_model instead.
+    agent["api_max_retries"] = 1
     # The profile template pins the default provider's endpoint (base_url / api_mode). With those
     # pinned, switching a chat to another provider's model keeps calling the old endpoint (404);
     # Hermes resolves the right endpoint itself from provider + model.
@@ -112,6 +115,15 @@ def _sync_skills(pdir: Path) -> None:
         shutil.copytree(SKILLS_SRC, dest)
 
 
+def default_provider(name: str) -> str:
+    try:
+        cfg = yaml.safe_load((profile_dir(name) / "config.yaml").read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return ""
+    model = cfg.get("model")
+    return str(model.get("provider") or "") if isinstance(model, dict) else ""
+
+
 def set_default_model(name: str, provider: str, model: str) -> None:
     path = profile_dir(name) / "config.yaml"
     cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -124,28 +136,56 @@ _PREFERRED = ["nous", "openai-codex", "anthropic", antigravity.PROVIDER_ID, "ope
               "deepseek", "minimax-oauth", "xai", "minimax", "huggingface"]
 
 
+def _provider_default_model(name: str, provider: str) -> str:
+    if provider == antigravity.PROVIDER_ID:
+        return antigravity.default_model(hermes_env(profile_dir(name), home_dir=home_dir(name)))
+    r = run_hermes(name, "--finder-default-model", provider, timeout=60)
+    return (r.stdout or "").strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ""
+
+
 def ensure_default_provider(name: str) -> None:
-    """Point the profile's default model at a provider the user actually connected.
+    """Point the profile's default model at a provider the user actually connected, and list the
+    other connected providers as Hermes' fallback chain.
 
     A fresh profile inherits the template default (often openai-codex); Hermes cannot even open a
-    session when that provider has no credentials.
+    session when that provider has no credentials. The fallback chain keeps a chat answering when
+    one subscription runs out of quota (429 RESOURCE_EXHAUSTED) while another account is connected.
     """
     connected = connected_providers(name)
-    if not connected:
-        return
     path = profile_dir(name) / "config.yaml"
+    if not path.exists():
+        return
     cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     current = (cfg.get("model") or {}).get("provider", "")
-    if current in connected:
-        return
-    provider = next((p for p in _PREFERRED if p in connected), sorted(connected)[0])
-    if provider == antigravity.PROVIDER_ID:
-        model = antigravity.default_model(hermes_env(profile_dir(name), home_dir=home_dir(name)))
+    if connected and current not in connected:
+        provider = next((p for p in _PREFERRED if p in connected), sorted(connected)[0])
+        model = _provider_default_model(name, provider)
+        log.info("profile %s: default provider %s -> %s (%s)", name, current, provider, model or "auto")
+        set_default_model(name, provider, model)
+        current = provider
+    _write_fallback_chain(name, [p for p in _ordered(connected) if p != current])
+
+
+def _ordered(connected: dict) -> list[str]:
+    return [p for p in _PREFERRED if p in connected] + sorted(p for p in connected if p not in _PREFERRED)
+
+
+def _write_fallback_chain(name: str, providers: list[str]) -> None:
+    chain = []
+    for provider in providers:
+        model = _provider_default_model(name, provider)
+        if model:
+            chain.append({"provider": provider, "model": model})
+    path = profile_dir(name) / "config.yaml"
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if chain:
+        cfg["fallback_model"] = chain
+    elif "fallback_model" in cfg:
+        del cfg["fallback_model"]
     else:
-        r = run_hermes(name, "--finder-default-model", provider, timeout=60)
-        model = (r.stdout or "").strip().splitlines()[-1] if r.returncode == 0 and r.stdout.strip() else ""
-    log.info("profile %s: default provider %s -> %s (%s)", name, current, provider, model or "auto")
-    set_default_model(name, provider, model)
+        return
+    path.write_text(yaml.safe_dump(cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    log.info("profile %s: fallback chain %s", name, [f"{c['provider']}:{c['model']}" for c in chain] or "none")
 
 
 def connected_providers(name: str) -> dict[str, dict]:

@@ -247,7 +247,7 @@ function ModelPicker({ models, loading, value, onChange }: { models: Model[]; lo
               className="min-w-0 w-full max-w-[230px] border-none bg-soft rounded-full px-3 py-1.5 font-semibold text-brand-deep text-sm cursor-pointer outline-none">
         {loading && <option>{t("chat.loadingModels")}</option>}
         {!loading && !models.length && <option>{t("chat.noModels")}</option>}
-        {models.map((m) => <option key={m.id} value={m.id}>{m.name.replace(/^.*?·\s*/, "")} · {m.provider}</option>)}
+        {models.map((m) => <option key={m.id} value={m.id}>{m.exhausted ? "⚠ " : ""}{m.name.replace(/^.*?·\s*/, "")} · {m.provider}{m.exhausted ? ` · ${t("chat.quotaExhausted")}` : ""}</option>)}
       </select>
     </label>
   );
